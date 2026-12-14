@@ -1,6 +1,6 @@
 # autoXRAY · Каскад RU → EU
 
-Два установщика для двух чистых VPS. Сначала запустите [eu.sh](cascade/eu.sh) на европейском сервере. Затем запустите [ru.sh](cascade/ru.sh) на российском и отсканируйте его QR в v2rayTun.
+Два установщика для двух чистых VPS. Сначала запустите [eu.sh](cascade/standalone/eu.sh) на европейском сервере. Затем запустите [ru.sh](cascade/standalone/ru.sh) на российском и отсканируйте его QR в v2rayTun.
 
 ```text
 Телефон ── VLESS / REALITY / TCP 4443 ──► RU
@@ -25,43 +25,33 @@
 
 На обоих узлах нужны исходящие DNS и HTTPS. На RU должны быть доступны домен EU и цель REALITY по TCP 443. В примерах замените `eu.example.org` и `RU_IP` на свои значения.
 
-## 1. Скачайте ветку на оба сервера
+## 1. На сервере EU
 
-Выполните на каждом узле от root. Оставьте файлы вместе, оба установщика используют [lib.bash](cascade/lib.bash) и [config.py](cascade/config.py).
-
-```bash
-apt-get update && apt-get install -y git ca-certificates
-git clone --depth 1 --branch cascade https://github.com/tiunov2008/autoXRAY.git /root/autoXRAY-cascade
-cd /root/autoXRAY-cascade/cascade
-```
-
-## 2. Сначала EU
+Выполните от root по одной команде на каждом сервере. Нужны Bash, curl и корневые сертификаты. Каждый установщик самодостаточен. Команда сохраняет его в /root для повторного показа профиля и диагностики, затем запускает только при успешном скачивании.
 
 ```bash
-bash eu.sh install eu.example.org
-bash eu.sh check
+curl -fsSL https://raw.githubusercontent.com/tiunov2008/autoXRAY/cascade/cascade/standalone/eu.sh -o /root/cascade-eu.sh && bash /root/cascade-eu.sh install eu.example.org
 ```
 
 Скрипт автоматически передаёт Certbot адрес `mail@<домен EU>`. Для примера выше это `mail@eu.example.org`. Сам почтовый ящик скрипт не создаёт.
 
 При первом выпуске сертификата Certbot предложит принять условия Let's Encrypt. Если в `/etc/letsencrypt/live/DOMAIN` уже есть подходящий сертификат Certbot, установщик проверит его. Таймер Certbot и обработчик продления обновляют сертификат службы.
 
-Скопируйте целиком строку `vless://…#Cascade-EU` в личном терминале. Она даёт доступ к выходу EU. Не отправляйте её в чат, GitHub или командную строку. Повторный показ доступен через `bash eu.sh show`.
+Скопируйте целиком строку `vless://…#Cascade-EU` в личном терминале. Она даёт доступ к выходу EU. Не отправляйте её в чат, GitHub или командную строку. Повторный показ доступен через `bash /root/cascade-eu.sh show`.
 
-## 3. Затем RU
+## 2. На сервере RU
 
 ```bash
-bash ru.sh install RU_IP
-bash ru.sh check
+curl -fsSL https://raw.githubusercontent.com/tiunov2008/autoXRAY/cascade/cascade/standalone/ru.sh -o /root/cascade-ru.sh && bash /root/cascade-ru.sh install RU_IP
 ```
 
 Вставьте строку EU в скрытое приглашение и нажмите Enter. Установщик проверит формат ссылки, сертификат EU и согласование HTTP/2. Затем создаст отдельный UUID и пару ключей REALITY для входа RU. По умолчанию цель и SNI равны `ozon.ru`. Для другой проверенной цели TLS 1.3 с HTTP/2 передайте её домен третьим аргументом после `install RU_IP` при первой установке.
 
-## 4. Телефон
+## 3. Телефон
 
-1. В v2rayTun добавьте профиль по QR с **RU**, выберите **Cascade-RU** и подключитесь. Для повторного показа выполните `bash ru.sh show`.
+1. В v2rayTun добавьте профиль по QR с **RU**, выберите **Cascade-RU** и подключитесь. Для повторного показа выполните `bash /root/cascade-ru.sh show`.
 2. В браузере откройте [example.org](https://example.org/) и российский сайт. Проверьте сначала Wi-Fi, затем мобильную сеть. Один значок VPN не подтверждает загрузку страниц.
-3. Если соединения нет, проверьте доступность 4443 на RU и 443 с RU на EU. Выполните `check` на каждом сервере. Команда проверяет конфигурацию Xray, службу и локальный порт. Для журнала используйте `journalctl -u autoxray-cascade.service -n 40 --no-pager`. Перед передачей ошибок уберите адреса, ключи и идентификаторы.
+3. Если соединения нет, проверьте доступность 4443 на RU и 443 с RU на EU. Выполните `bash /root/cascade-eu.sh check` на EU и `bash /root/cascade-ru.sh check` на RU. Команда проверяет конфигурацию Xray, службу и локальный порт. Для журнала используйте `journalctl -u autoxray-cascade.service -n 40 --no-pager`. Перед передачей ошибок уберите адреса, ключи и идентификаторы.
 
 ## Как устроен каскад
 
@@ -72,5 +62,7 @@ bash ru.sh check
 - Остановить конкретный узел можно командой `systemctl disable --now autoxray-cascade.service`, запустить снова — `systemctl enable --now autoxray-cascade.service`. Файлы и сертификат при этом сохраняются.
 
 ## Проверки
+
+Для разработчиков — после изменений в исходных скриптах, `lib.bash` или `config.py` выполните `python3 cascade/bundle.py`. Команда `python3 cascade/bundle.py --check` проверяет соответствие автономных файлов исходникам.
 
 [Локальный тест](cascade/tests/validate.sh) проверяет оба конфига командой `xray run -test`, затем выполняет HTTP-запрос через клиент Xray, RU и EU и проверяет отказ при остановке EU. Нужен изолированный Linux-контейнер с Bash, Python 3, OpenSSL, curl и файлами `xray`, `geoip.dat`, `geosite.dat` из указанного релиза в `/opt/test`. Запуск из корня репозитория — `bash cascade/tests/validate.sh`. Временные сертификаты и исключения для loopback применяются только на стенде. Тест не проверяет выпуск публичного сертификата, systemd, внешние сети или конкретный телефон.
