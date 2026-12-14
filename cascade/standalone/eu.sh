@@ -56,6 +56,37 @@ manage() {
     esac
 }
 
+download_xray() {
+    local arch=$1 digest=$2 dest=$3 attempt rc
+    local url="https://github.com/XTLS/Xray-core/releases/download/v$version/Xray-linux-$arch.zip"
+    local cache=/var/cache/autoxray-cascade
+    install -d -m 700 "$cache"
+    local part="$cache/$digest.part"
+    for attempt in 1 2 3 4; do
+        if [[ -f $part ]] && echo "$digest  $part" | sha256sum --status -c -; then
+            cp "$part" "$dest"
+            return 0
+        fi
+        echo "Загрузка Xray, попытка $attempt/4. Неполный архив сохраняется для докачки."
+        rc=0
+        curl -fL --progress-bar --proto '=https' --proto-redir '=https' \
+            --connect-timeout 30 --max-time 1800 --speed-limit 512 --speed-time 90 \
+            --continue-at - --output "$part" "$url" || rc=$?
+        if [[ -f $part ]] && echo "$digest  $part" | sha256sum --status -c -; then
+            cp "$part" "$dest"
+            return 0
+        fi
+        if (( rc == 0 || rc == 33 )); then
+            echo "Архив повреждён или сервер не поддерживает докачку. Сбрасываю кэш." >&2
+            rm -f -- "$part"
+        elif (( rc == 23 )); then
+            die "Не удалось записать архив в $cache. Проверьте свободное место."
+        fi
+        if (( attempt < 4 )); then sleep "$((attempt * 3))"; fi
+    done
+    die "Не удалось получить проверенный архив Xray. Повторите запуск установщика."
+}
+
 prepare() {
     local role=$1 port=$2 pkg arch digest
     require_host
@@ -78,9 +109,7 @@ prepare() {
     stage=$(mktemp -d /etc/.autoxray.XXXXXXXX)
     trap cleanup EXIT
     mkdir "$stage/state" "$stage/core"
-    curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 180 \
-        "https://github.com/XTLS/Xray-core/releases/download/v$version/Xray-linux-$arch.zip" \
-        -o "$stage/xray.zip"
+    download_xray "$arch" "$digest" "$stage/xray.zip"
     echo "$digest  $stage/xray.zip" | sha256sum -c -
     unzip -q "$stage/xray.zip" xray geoip.dat geosite.dat -d "$stage/core"
     chmod 755 "$stage/core" "$stage/core/xray"
