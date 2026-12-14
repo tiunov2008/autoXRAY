@@ -13,7 +13,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import parse_bridge
+from config import ads_only, parse_bridge
 
 root = Path(sys.argv[1])
 xray = "/opt/test/xray"
@@ -35,20 +35,24 @@ assert exit_node["tag"] == "TO_EU"
 assert phone.port == 4443 and q["security"] == "reality" and phone.hostname == "ru.example.org"
 assert phone.username != exit_node["settings"]["id"]
 assert exit_node["settings"]["id"] == eu["inbounds"][0]["settings"]["clients"][0]["id"]
-assert all(r["outboundTag"] != "DIRECT" for r in ru["routing"]["rules"] if "network" in r)
-for conf in (eu, ru):
-    assert any("geoip:private" in r.get("ip", []) for r in conf["routing"]["rules"])
-    # The fixture's destination lives on loopback. Keep the production files intact.
-    conf["routing"]["rules"] = [r for r in conf["routing"]["rules"] if "ip" not in r]
+assert [o["tag"] for o in ru["outbounds"]] == ["TO_EU", "BLOCK"]
+for role, conf in (("eu", eu), ("ru", ru)):
+    assert conf["routing"]["rules"] == [
+        {"domain": ["geosite:category-ads"], "outboundTag": "BLOCK"}]
+    legacy = json.loads(json.dumps(conf))
+    legacy["inbounds"][0]["sniffing"].pop("routeOnly")
+    legacy["outbounds"].append({"tag": "DNS_OUT", "protocol": "dns"})
+    if role == "ru":
+        legacy["outbounds"].insert(1, {"tag": "DIRECT", "protocol": "freedom"})
+    legacy["routing"] = {"rules": [{"port": "53", "outboundTag": "DNS_OUT"}]}
+    assert ads_only(legacy, role) == conf
+    assert ads_only(conf, role) == conf
     conf["inbounds"][0]["listen"] = "127.0.0.1"
-    conf["inbounds"][0]["sniffing"]["enabled"] = False
-    conf["dns"]["servers"] = ["localhost"]
 ru["inbounds"][0]["streamSettings"]["realitySettings"]["target"] = "127.0.0.1:9443"
 exit_node["settings"]["address"] = "127.0.0.1"
 exit_node["streamSettings"]["tlsSettings"]["certificates"] = [
     {"usage": "verify", "certificateFile": "fullchain.pem"}]
-for outbound in (eu["outbounds"][0], ru["outbounds"][1]):
-    outbound["settings"] = {"finalRules": [
+eu["outbounds"][0]["settings"] = {"finalRules": [
         {"action": "allow", "ip": ["127.0.0.1"], "port": "8081"},
         {"action": "block", "ip": ["0.0.0.0/0", "::/0"], "delay": "0"}]}
 client = {
@@ -84,9 +88,9 @@ def launch(stack, port, args):
     raise RuntimeError(f"Timeout waiting for {port}")
 
 
-def request():
+def request(host="example.ru"):
     return sp.run(["curl", "-qsSf", "--max-time", "15", "--noproxy", "",
-                   "--socks5-hostname", "127.0.0.1:10808", "http://127.0.0.1:8081/"],
+                   "-H", "Host: " + host, "--socks5-hostname", "127.0.0.1:10808", "http://127.0.0.1:8081/"],
                   stdout=sp.PIPE, check=False)
 
 
@@ -110,6 +114,9 @@ with contextlib.ExitStack() as stack:
             ru_proc = process
     assert request().stdout == b"cascade-ok", "end-to-end request failed"
     print("OK: client -> RU REALITY -> EU XHTTP/TLS -> HTTP")
+    assert request("doubleclick.net").returncode != 0, "ad domain passed"
+    assert request("example.org").stdout == b"cascade-ok"
+    print("OK: ads blocked, .ru and .org passed")
     eu_proc.terminate()
     eu_proc.wait(3)
     assert request().returncode != 0, "unexpected direct fallback"

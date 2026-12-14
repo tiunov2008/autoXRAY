@@ -234,45 +234,21 @@ def endpoint(value):
 
 
 def base(ru):
-    local = "77.88.8.8" if ru else "8.8.4.4"
-    rules = [
-        {"port": "53", "outboundTag": "DNS_OUT"},
-        {"port": "443", "network": "udp", "outboundTag": "BLOCK"},
-        {"ip": ["::/0", "geoip:private"], "outboundTag": "BLOCK"},
-        {"port": "25,135,137-139,445", "outboundTag": "BLOCK"},
-        {"protocol": ["bittorrent"], "outboundTag": "BLOCK"},
-        {"domain": ["geosite:category-ads", "geosite:private"], "outboundTag": "BLOCK"},
-    ]
-    if ru:
-        rules.extend([
-            {"domain": ["domain:ru", "domain:su", "domain:xn--p1ai", "geosite:yandex",
-                        "geosite:vk", "geosite:category-ru"], "outboundTag": "DIRECT"},
-            {"ip": ["geoip:ru"], "outboundTag": "DIRECT"},
-        ])
-        # No catch-all rule. IPIfNonMatch must get a second pass for GeoIP.
-        # The first outbound is the EU tunnel, including when it is down.
-    else:
-        rules.append({"domain": ["geosite:category-ip-geo-detect"], "outboundTag": "BLOCK"})
+    exits = [] if ru else [{"tag": "DIRECT", "protocol": "freedom"}]
     return {
         "log": {"loglevel": "warning", "access": "none"},
-        "dns": {"servers": [f"https+local://{local}/dns-query",
-                            "https+local://1.1.1.1/dns-query", "localhost"],
-                "queryStrategy": "UseIPv4"},
         "inbounds": [],
-        "outbounds": [
-            {"tag": "DIRECT", "protocol": "freedom",
-             "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4"}}},
-            {"tag": "BLOCK", "protocol": "blackhole"},
-            {"tag": "DNS_OUT", "protocol": "dns"},
-        ],
-        "routing": {"domainStrategy": "IPIfNonMatch", "rules": rules},
+        "outbounds": exits + [{"tag": "BLOCK", "protocol": "blackhole"}],
+        "routing": {"domainStrategy": "AsIs", "rules": [
+            {"domain": ["geosite:category-ads"], "outboundTag": "BLOCK"},
+        ]},
     }
 
 
 def inbound(tag, port, user, stream):
     return {"tag": tag, "port": port, "listen": "0.0.0.0", "protocol": "vless",
             "settings": {"clients": [{"id": user}], "decryption": "none"},
-            "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
+            "sniffing": {"enabled": True, "routeOnly": True, "destOverride": ["http", "tls", "quic"]},
             "streamSettings": stream}
 
 
@@ -348,7 +324,67 @@ def build_ru(address, bridge, xray, target):
                      sni=target, fp="firefox", pbk=public, sid=sid, headerType="none")
 
 
+def ads_only(previous, role):
+    require(role in ("ru", "eu"), "Неизвестная роль")
+    ru = role == "ru"
+    expected = "RU_VLESS_REALITY" if ru else "VLESS_XHTTP"
+    require([i["tag"] for i in previous["inbounds"]] == [expected], "Неизвестный вход")
+    tags = [o["tag"] for o in previous["outbounds"]]
+    allowed = ["TO_EU", "DIRECT", "BLOCK", "DNS_OUT"] if ru else ["DIRECT", "BLOCK", "DNS_OUT"]
+    require(tags in (allowed, [allowed[0], "BLOCK"]), "Нестандартные выходы")
+    result = base(ru)
+    if ru:
+        result["outbounds"].insert(0, previous["outbounds"][0])
+    result["inbounds"] = [dict(i, sniffing=dict(i["sniffing"], routeOnly=True))
+                          for i in previous["inbounds"]]
+    return result
+
+
+def update_installed():
+    import fcntl
+    import os
+    import tempfile
+    import time
+    os.umask(0o077)
+    folder = Path("/etc/autoxray-cascade")
+    path = folder / "config.json"
+    unit = "autoxray-cascade.service"
+    lock = open("/run/autoxray-cascade.lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    role = (folder / "role").read_text().strip()
+    old = json.loads(path.read_bytes())
+    new = ads_only(old, role)
+    if old == new:
+        print(role, "Правила уже обновлены.")
+        return
+    env = dict(os.environ, XRAY_LOCATION_CERT=(folder / "certdir").read_text().strip(),
+               XRAY_LOCATION_ASSET="/opt/autoxray-cascade")
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        candidate = Path(temp) / "config.json"
+        candidate.write_text(json.dumps(new, indent=2) + "\n")
+        subprocess.run(["/opt/autoxray-cascade/xray", "run", "-test", "-c", candidate],
+                       env=env, check=True)
+        subprocess.run(["systemctl", "is-active", "--quiet", unit], check=True)
+        backup = folder / f"config.before-ads-{time.time_ns()}.json"
+        backup.write_bytes(path.read_bytes())
+        print("Резервная копия", backup, flush=True)
+        os.replace(candidate, path)
+        try:
+            subprocess.run(["systemctl", "restart", unit], check=True)
+            time.sleep(2)
+            subprocess.run(["systemctl", "is-active", "--quiet", unit], check=True)
+        except BaseException:
+            candidate.write_bytes(backup.read_bytes())
+            os.replace(candidate, path)
+            subprocess.run(["systemctl", "restart", unit], check=True)
+            raise
+    print(role, "Обновлено. В правилах осталась только блокировка рекламы.")
+
+
 def main():
+    if sys.argv[1:] == ["ads-only"]:
+        update_installed()
+        return
     role, address, directory, *extra = sys.argv[1:]
     if role == "eu":
         cfg, uri = build_eu(address)
@@ -372,6 +408,8 @@ if __name__ == "__main__":
         main()
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as err:
         # Never echo credential-bearing input, even on a malformed URI.
+        if sys.argv[1:] == ["ads-only"]:
+            sys.exit("Ошибка обновления. Проверьте конфигурацию и состояние службы. " + type(err).__name__)
         sys.exit("Ошибка сборки. Проверьте адреса, ссылку EU, Xray и TLS/h2. " + type(err).__name__)
 AUTOXRAY_CONFIG_PY
 read -r -s -p 'Вставьте секретную ссылку из eu.sh и нажмите Enter: ' bridge
