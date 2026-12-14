@@ -23,7 +23,7 @@
 | EU | 443 с адреса RU | Межсерверное подключение XHTTP |
 | RU | 4443 с клиентских сетей | Подключение телефона |
 
-На обоих узлах нужны исходящие DNS и HTTPS. На RU должны быть доступны домен EU и цель REALITY по TCP 443. В примерах замените `eu.example.org`, адрес почты и `RU_IP` на свои значения.
+На обоих узлах нужны исходящие DNS и HTTPS. На RU должны быть доступны домен EU и цель REALITY по TCP 443. В примерах замените `eu.example.org` и `RU_IP` на свои значения.
 
 ## 1. Скачайте ветку на оба сервера
 
@@ -38,9 +38,11 @@ cd /root/autoXRAY-cascade/cascade
 ## 2. Сначала EU
 
 ```bash
-bash eu.sh install eu.example.org admin@example.org
+bash eu.sh install eu.example.org
 bash eu.sh check
 ```
+
+Скрипт автоматически передаёт Certbot адрес `mail@<домен EU>`. Для примера выше это `mail@eu.example.org`. Сам почтовый ящик скрипт не создаёт.
 
 При первом выпуске сертификата Certbot предложит принять условия Let's Encrypt. Если в `/etc/letsencrypt/live/DOMAIN` уже есть подходящий сертификат Certbot, установщик проверит его. Таймер Certbot и обработчик продления обновляют сертификат службы.
 
