@@ -153,7 +153,8 @@ def update_installed():
     lock = open("/run/autoxray-cascade.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     role = (folder / "role").read_text().strip()
-    old = json.loads(path.read_bytes())
+    original = path.read_bytes()
+    old = json.loads(original)
     new = ads_only(old, role)
     if old == new:
         print(role, "Правила уже обновлены.")
@@ -166,16 +167,13 @@ def update_installed():
         subprocess.run(["/opt/autoxray-cascade/xray", "run", "-test", "-c", candidate],
                        env=env, check=True)
         subprocess.run(["systemctl", "is-active", "--quiet", unit], check=True)
-        backup = folder / f"config.before-ads-{time.time_ns()}.json"
-        backup.write_bytes(path.read_bytes())
-        print("Резервная копия", backup, flush=True)
         os.replace(candidate, path)
         try:
             subprocess.run(["systemctl", "restart", unit], check=True)
             time.sleep(2)
             subprocess.run(["systemctl", "is-active", "--quiet", unit], check=True)
         except BaseException:
-            candidate.write_bytes(backup.read_bytes())
+            candidate.write_bytes(original)
             os.replace(candidate, path)
             subprocess.run(["systemctl", "restart", unit], check=True)
             raise
