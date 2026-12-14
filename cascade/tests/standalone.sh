@@ -26,4 +26,7 @@ done
 (cd "$tmp/ru" && bash run.sh install ru.example.org < "$tmp/eu/state/link.txt")
 grep -q '@ru.example.org:4443?' "$tmp/ru/state/link.txt"
 grep -q '#Cascade-RU$' "$tmp/ru/state/link.txt"
+for role in eu ru; do
+    grep -q '&fp=firefox&' "$tmp/$role/state/link.txt"
+done
 echo 'OK: standalone EU -> hidden RU input -> phone link'

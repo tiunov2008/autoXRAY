@@ -345,7 +345,7 @@ def build_ru(address, bridge, xray, target):
                            "xhttpSettings": {"mode": "stream-up", "path": path}},
     })
     return cfg, link(phone, address, 4443, "Cascade-RU", type="tcp", security="reality",
-                     sni=target, fp="chrome", pbk=public, sid=sid, headerType="none")
+                     sni=target, fp="firefox", pbk=public, sid=sid, headerType="none")
 
 
 def main():
